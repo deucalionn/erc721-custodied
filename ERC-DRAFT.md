@@ -3,7 +3,7 @@ eip: XXXX
 title: Custodied Physical Asset Redemption
 description: An ERC-721 extension for custodied physical assets with asynchronous redemption, strict ERC-5192 locking, and optional prepaid custody fees.
 author: deucalionn (@deucalionn)
-discussions-to: XXXX
+discussions-to: https://ethereum-magicians.org/t/draft-erc-custodied-physical-asset-redemption-erc721custodied/30611
 status: Draft
 type: Standards Track
 category: ERC

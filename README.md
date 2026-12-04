@@ -17,6 +17,7 @@ Minimal Foundry prototype for an ERC-721 standard covering custodied physical as
 
 Tests mirror this split in `test/core/` and `test/extensions/`.
 Full EIP-1 specification draft: `ERC-DRAFT.md`.
+Discussion thread: [Ethereum Magicians](https://ethereum-magicians.org/t/draft-erc-custodied-physical-asset-redemption-erc721custodied/30611).
 
 ## Commands
 ```bash
