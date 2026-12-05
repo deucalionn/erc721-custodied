@@ -111,6 +111,8 @@ interface IERC721Custodied is IERC721, IERC5192 {
    - `locked(tokenId)` MUST revert for non-existent tokens (per ERC-5192) and MUST return `true` whenever `redemptionState(tokenId)` is `CLAIM_REQUESTED`, `IN_PROGRESS`, or `FULFILLED` (when retained as a certificate).
    - Every transition of `locked(tokenId)` MUST be accompanied by `Locked(tokenId)` or `Unlocked(tokenId)`.
    - Transfers between non-zero addresses (`from != address(0) && to != address(0)`) MUST revert while `locked(tokenId)` is `true`.
+3. **Metadata Refresh (ERC-4906):**
+   - Implementations that use dynamic or off-chain updatable metadata (especially collections retaining `FULFILLED` certificates with `burnOnFulfill == false`) SHOULD implement ERC-4906 and emit `MetadataUpdate(tokenId)` on redemption state transitions so existing wallets and marketplaces refresh `tokenURI` and clearly display redeemed tokens (name/image/attributes) as no longer sellable.
 
 ### Optional Extension (`IERC721CustodyFee`)
 
@@ -170,7 +172,7 @@ interface IERC721CustodyFee is IERC165 {
 ## Rationale
 
 - **Timestamp-based `paidUntil` + separate `isCustodyOverdue`**: continuous per-second accrual causes secondary marketplace orders (e.g., Seaport) to revert between blocks because dust fees accrue every block. A prepaid `paidUntil` timestamp (analogous to ERC-4907's `expires`) guarantees clean transfer windows without manual keeper transactions, while keeping `isCustodyOverdue` separate from `locked()` preserves strict ERC-5192 event compliance.
-- **Soulbound `FULFILLED` certificates**: if `burnOnFulfill` is `false`, keeping the fulfilled token permanently locked prevents secondary buyers on standard ERC-721 marketplaces from purchasing an already-redeemed asset.
+- **Soulbound `FULFILLED` certificates + ERC-4906 recommendation**: if `burnOnFulfill` is `false`, keeping the fulfilled token permanently locked prevents secondary buyers on standard ERC-721 marketplaces from purchasing an already-redeemed asset. Recommending (`SHOULD`, rather than `MUST`) ERC-4906 `MetadataUpdate(tokenId)` lets existing wallets that do not yet support `IERC721Custodied` refresh the token's name/image to clearly indicate "redeemed", without imposing dynamic metadata on collections that burn tokens or use immutable IPFS URIs.
 - **Optional `assetCommitment`**: allows serial/seal/certificate provenance at mint when units are uniquely assigned, while permitting `bytes32(0)` for fungible-vintage vault allocations assigned at withdrawal.
 - **No `mint()` in interfaces**: following ERC-721, minting policies depend on each project's commercial model (public sale, dedicated `Sale` contract, EIP-712 vouchers, or custodian-only minting) and belong in concrete implementations.
 - **Holder timeout only in `CLAIM_REQUESTED`**: mitigates unresponsive custodians prior to dispatch while preventing double-spend cancellation once an item is physically in transit (`IN_PROGRESS`).
