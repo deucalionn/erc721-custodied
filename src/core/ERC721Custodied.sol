@@ -170,6 +170,9 @@ abstract contract ERC721Custodied is ERC721, Ownable2Step, IERC721Custodied {
 
     function _update(address to, uint256 tokenId, address auth) internal virtual override returns (address) {
         address from = _ownerOf(tokenId);
+        if (from == address(0) && to != address(0) && _states[tokenId] == RedemptionState.FULFILLED) {
+            revert InvalidState(tokenId, RedemptionState.FULFILLED);
+        }
         if (from != address(0) && to != address(0) && locked(tokenId)) {
             revert TokenLocked(tokenId);
         }

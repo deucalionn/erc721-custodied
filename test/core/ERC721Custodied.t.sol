@@ -159,4 +159,51 @@ contract ERC721CustodiedTest is Test {
         asset.acceptOwnership();
         assertEq(asset.owner(), newCustodian);
     }
+
+    function test_CannotRemintFulfilledBurnedTokenId() public {
+        vm.prank(alice);
+        asset.requestClaim(1, keccak256("order-42"));
+
+        vm.prank(custodian);
+        asset.fulfillClaim(1, keccak256("signed-proof"));
+
+        assertEq(uint8(asset.redemptionState(1)), uint8(IERC721Custodied.RedemptionState.FULFILLED));
+        assertEq(asset.assetCommitment(1), SERIAL_HASH);
+
+        // Re-minting with bytes32(0) must revert and preserve FULFILLED + original commitment
+        vm.prank(custodian);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ERC721Custodied.InvalidState.selector,
+                1,
+                IERC721Custodied.RedemptionState.FULFILLED
+            )
+        );
+        asset.mint(bob, 1, bytes32(0));
+
+        // Re-minting with a new commitment must also revert
+        vm.prank(custodian);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ERC721Custodied.InvalidState.selector,
+                1,
+                IERC721Custodied.RedemptionState.FULFILLED
+            )
+        );
+        asset.mint(bob, 1, keccak256("ROLEX-126500LN-0002"));
+
+        // Re-minting via mintAndClaim must also revert
+        vm.prank(saleContract);
+        vm.expectRevert(
+            abi.encodeWithSelector(
+                ERC721Custodied.InvalidState.selector,
+                1,
+                IERC721Custodied.RedemptionState.FULFILLED
+            )
+        );
+        asset.mintAndClaim(bob, 1, bytes32(0), keccak256("direct-claim-2"));
+
+        assertEq(uint8(asset.redemptionState(1)), uint8(IERC721Custodied.RedemptionState.FULFILLED));
+        assertEq(asset.assetCommitment(1), SERIAL_HASH);
+    }
 }
