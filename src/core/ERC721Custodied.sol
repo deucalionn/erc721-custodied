@@ -2,6 +2,7 @@
 pragma solidity ^0.8.24;
 
 import {ERC721} from "@openzeppelin/contracts/token/ERC721/ERC721.sol";
+import {ERC721Utils} from "@openzeppelin/contracts/token/ERC721/utils/ERC721Utils.sol";
 import {Ownable} from "@openzeppelin/contracts/access/Ownable.sol";
 import {Ownable2Step} from "@openzeppelin/contracts/access/Ownable2Step.sol";
 import {IERC165} from "@openzeppelin/contracts/utils/introspection/IERC165.sol";
@@ -139,12 +140,13 @@ abstract contract ERC721Custodied is ERC721, Ownable2Step, IERC721Custodied {
 
     /// @dev Mint a custodied physical asset in ACTIVE state with an optional `commitment` (bytes32(0) if none).
     function _mintCustodied(address to, uint256 tokenId, bytes32 commitment) internal {
-        _safeMint(to, tokenId);
+        _mint(to, tokenId);
         _states[tokenId] = RedemptionState.ACTIVE;
         if (commitment != bytes32(0)) {
             _assetCommitments[tokenId] = commitment;
             emit AssetCommitted(tokenId, commitment);
         }
+        ERC721Utils.checkOnERC721Received(_msgSender(), address(0), to, tokenId, "");
     }
 
     /// @dev Mint a token directly in CLAIM_REQUESTED state (immediate redemption, no custody period).
@@ -155,7 +157,7 @@ abstract contract ERC721Custodied is ERC721, Ownable2Step, IERC721Custodied {
         bytes32 claimDataHash
     ) internal virtual {
         if (claimDataHash == bytes32(0)) revert InvalidClaimData();
-        _safeMint(to, tokenId);
+        _mint(to, tokenId);
         _states[tokenId] = RedemptionState.CLAIM_REQUESTED;
         _claimRequestedAt[tokenId] = uint64(block.timestamp);
 
@@ -166,15 +168,31 @@ abstract contract ERC721Custodied is ERC721, Ownable2Step, IERC721Custodied {
 
         emit ClaimRequested(tokenId, to, claimDataHash);
         emit Locked(tokenId);
+
+        ERC721Utils.checkOnERC721Received(_msgSender(), address(0), to, tokenId, "");
     }
 
+    /// @dev Child contracts overriding `_update` MUST call `super._update(to, tokenId, auth)`.
     function _update(address to, uint256 tokenId, address auth) internal virtual override returns (address) {
         address from = _ownerOf(tokenId);
-        if (from == address(0) && to != address(0) && _states[tokenId] == RedemptionState.FULFILLED) {
+        RedemptionState state = _states[tokenId];
+        if (from == address(0) && to != address(0) && state == RedemptionState.FULFILLED) {
             revert InvalidState(tokenId, RedemptionState.FULFILLED);
         }
         if (from != address(0) && to != address(0) && locked(tokenId)) {
             revert TokenLocked(tokenId);
+        }
+        if (from != address(0) && to == address(0)) {
+            if (
+                state == RedemptionState.CLAIM_REQUESTED ||
+                state == RedemptionState.IN_PROGRESS ||
+                (!burnOnFulfill && state == RedemptionState.FULFILLED)
+            ) {
+                revert TokenLocked(tokenId);
+            }
+            if (state == RedemptionState.ACTIVE) {
+                delete _assetCommitments[tokenId];
+            }
         }
         return super._update(to, tokenId, auth);
     }

@@ -3,6 +3,7 @@ pragma solidity ^0.8.24;
 
 import {Test} from "forge-std/Test.sol";
 import {IERC721Errors} from "@openzeppelin/contracts/interfaces/IERC6093.sol";
+import {IERC721Receiver} from "@openzeppelin/contracts/token/ERC721/IERC721Receiver.sol";
 import {ERC721Custodied} from "../../src/core/ERC721Custodied.sol";
 import {IERC721Custodied} from "../../src/core/IERC721Custodied.sol";
 
@@ -30,6 +31,33 @@ contract CustodiedCollection is ERC721Custodied {
     function mintAndClaim(address to, uint256 tokenId, bytes32 commitment, bytes32 claimDataHash) external {
         require(msg.sender == owner() || msg.sender == minter, "unauthorized");
         _mintAndClaimCustodied(to, tokenId, commitment, claimDataHash);
+    }
+
+    function burn(uint256 tokenId) external {
+        require(ownerOf(tokenId) == msg.sender, "not holder");
+        _burn(tokenId);
+    }
+}
+
+/// @dev Receiver attempting to transfer the token out inside `onERC721Received`.
+contract TransferOnReceiveAttacker is IERC721Receiver {
+    address public immutable target;
+
+    constructor(address target_) {
+        target = target_;
+    }
+
+    function onERC721Received(address, address, uint256 tokenId, bytes calldata) external override returns (bytes4) {
+        CustodiedCollection(msg.sender).transferFrom(address(this), target, tokenId);
+        return IERC721Receiver.onERC721Received.selector;
+    }
+}
+
+/// @dev Receiver calling `requestClaim` immediately inside `onERC721Received`.
+contract ClaimOnReceiveReceiver is IERC721Receiver {
+    function onERC721Received(address, address, uint256 tokenId, bytes calldata) external override returns (bytes4) {
+        CustodiedCollection(msg.sender).requestClaim(tokenId, keccak256("callback-claim"));
+        return IERC721Receiver.onERC721Received.selector;
     }
 }
 
@@ -130,12 +158,16 @@ contract ERC721CustodiedTest is Test {
         vm.prank(custodian);
         cert.fulfillClaim(1, keccak256("proof"));
 
-        // Remains in holder wallet as a permanently locked (non-resellable) historical certificate
+        // Remains in holder wallet as a permanently locked (non-resellable, non-burnable) historical certificate
         assertEq(cert.ownerOf(1), alice);
         assertTrue(cert.locked(1));
         vm.prank(alice);
         vm.expectRevert(abi.encodeWithSelector(ERC721Custodied.TokenLocked.selector, 1));
         cert.transferFrom(alice, bob, 1);
+
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(ERC721Custodied.TokenLocked.selector, 1));
+        cert.burn(1);
     }
 
     function test_HolderCanCancelAfterTimeout_AndOwnable2Step() public {
@@ -205,5 +237,56 @@ contract ERC721CustodiedTest is Test {
 
         assertEq(uint8(asset.redemptionState(1)), uint8(IERC721Custodied.RedemptionState.FULFILLED));
         assertEq(asset.assetCommitment(1), SERIAL_HASH);
+    }
+
+    function test_MintAndClaim_CannotTransferDuringOnERC721Received() public {
+        TransferOnReceiveAttacker attacker = new TransferOnReceiveAttacker(bob);
+
+        vm.prank(saleContract);
+        vm.expectRevert(abi.encodeWithSelector(ERC721Custodied.TokenLocked.selector, 10));
+        asset.mintAndClaim(address(attacker), 10, bytes32(0), keccak256("direct-claim"));
+    }
+
+    function test_MintCustodied_RequestClaimInCallbackIsNotOverwritten() public {
+        ClaimOnReceiveReceiver receiver = new ClaimOnReceiveReceiver();
+
+        vm.prank(custodian);
+        asset.mint(address(receiver), 11, SERIAL_HASH);
+
+        assertEq(asset.ownerOf(11), address(receiver));
+        assertEq(uint8(asset.redemptionState(11)), uint8(IERC721Custodied.RedemptionState.CLAIM_REQUESTED));
+        assertTrue(asset.locked(11));
+        assertEq(asset.assetCommitment(11), SERIAL_HASH);
+    }
+
+    function test_BurnableChild_BlocksMidRedemptionBurn_AndClearsCommitmentOnActiveBurn() public {
+        // Cannot burn while CLAIM_REQUESTED
+        vm.prank(alice);
+        asset.requestClaim(1, keccak256("order-42"));
+
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(ERC721Custodied.TokenLocked.selector, 1));
+        asset.burn(1);
+
+        // Cannot burn while IN_PROGRESS
+        vm.prank(custodian);
+        asset.markInProgress(1, keccak256("REF-123"));
+
+        vm.prank(alice);
+        vm.expectRevert(abi.encodeWithSelector(ERC721Custodied.TokenLocked.selector, 1));
+        asset.burn(1);
+
+        // Burning an ACTIVE token clears its assetCommitment so a later re-mint with bytes32(0) is clean
+        vm.prank(custodian);
+        asset.mint(alice, 12, SERIAL_HASH);
+        assertEq(asset.assetCommitment(12), SERIAL_HASH);
+
+        vm.prank(alice);
+        asset.burn(12);
+
+        vm.prank(custodian);
+        asset.mint(bob, 12, bytes32(0));
+        assertEq(asset.ownerOf(12), bob);
+        assertEq(asset.assetCommitment(12), bytes32(0));
     }
 }

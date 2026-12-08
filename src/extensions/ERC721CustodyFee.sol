@@ -114,10 +114,10 @@ abstract contract ERC721CustodyFee is ERC721Custodied, ReentrancyGuard, IERC721C
         bytes32 commitment,
         uint256 initialPeriods
     ) internal {
-        _mintCustodied(to, tokenId, commitment);
         uint64 until = uint64(block.timestamp + initialPeriods * periodDuration);
         _paidUntil[tokenId] = until;
         emit CustodyPaidUntilInitialized(tokenId, until);
+        _mintCustodied(to, tokenId, commitment);
     }
 
     /// @dev Immediate redemption mint: zero custody periods prepaid.
@@ -127,16 +127,19 @@ abstract contract ERC721CustodyFee is ERC721Custodied, ReentrancyGuard, IERC721C
         bytes32 commitment,
         bytes32 claimDataHash
     ) internal virtual override {
-        super._mintAndClaimCustodied(to, tokenId, commitment, claimDataHash);
         uint64 until = uint64(block.timestamp);
         _paidUntil[tokenId] = until;
         emit CustodyPaidUntilInitialized(tokenId, until);
+        super._mintAndClaimCustodied(to, tokenId, commitment, claimDataHash);
     }
 
     function _update(address to, uint256 tokenId, address auth) internal virtual override returns (address) {
         address from = _ownerOf(tokenId);
         if (from != address(0) && to != address(0) && isCustodyOverdue(tokenId)) {
             revert CustodyFeeOverdue(tokenId);
+        }
+        if (from != address(0) && to == address(0) && _states[tokenId] == RedemptionState.ACTIVE) {
+            delete _paidUntil[tokenId];
         }
         return super._update(to, tokenId, auth);
     }
